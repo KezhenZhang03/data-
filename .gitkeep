@@ -1,0 +1,126 @@
+"""Convert crack mask images into skeleton images."""
+
+from __future__ import annotations
+
+import argparse
+import logging
+from pathlib import Path
+
+import cv2
+import numpy as np
+from skimage.morphology import skeletonize
+
+
+IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff"}
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="Convert crack mask images to skeleton images.",
+    )
+    parser.add_argument(
+        "--input-dir",
+        default=r"D:\dataset\crack dataset",
+        help="Input directory containing crack mask images.",
+    )
+    parser.add_argument(
+        "--output-dir",
+        default=r"D:\dataset\skeleton",
+        help="Output directory for skeleton images.",
+    )
+    parser.add_argument(
+        "--threshold",
+        type=int,
+        default=0,
+        help="Threshold for binarizing masks (0-255).",
+    )
+    parser.add_argument(
+        "--invert",
+        action="store_true",
+        help="Invert mask values before skeletonization.",
+    )
+    parser.add_argument(
+        "--log-level",
+        default="INFO",
+        choices=["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"],
+        help="Logging verbosity.",
+    )
+    return parser.parse_args()
+
+
+def is_image_file(path: Path) -> bool:
+    return path.suffix.lower() in IMAGE_EXTENSIONS
+
+
+def skeletonize_mask(
+    image: np.ndarray,
+    *,
+    threshold: int,
+    invert: bool,
+) -> np.ndarray:
+    if image.ndim == 3:
+        image = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+    if invert:
+        image = cv2.bitwise_not(image)
+    _, binary = cv2.threshold(image, threshold, 1, cv2.THRESH_BINARY)
+    skeleton = skeletonize(binary.astype(bool))
+    return (skeleton.astype(np.uint8) * 255)
+
+
+def process_directory(
+    input_dir: Path,
+    output_dir: Path,
+    *,
+    threshold: int,
+    invert: bool,
+) -> None:
+    processed = 0
+    skipped = 0
+    for file_path in input_dir.rglob("*"):
+        if not file_path.is_file() or not is_image_file(file_path):
+            continue
+
+        relative_path = file_path.relative_to(input_dir)
+        output_path = output_dir / relative_path
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+
+        image = cv2.imread(str(file_path), cv2.IMREAD_UNCHANGED)
+        if image is None:
+            logging.warning("Skipping unreadable image: %s", file_path)
+            skipped += 1
+            continue
+
+        skeleton = skeletonize_mask(
+            image,
+            threshold=threshold,
+            invert=invert,
+        )
+        if not cv2.imwrite(str(output_path), skeleton):
+            logging.warning("Failed to write skeleton: %s", output_path)
+            skipped += 1
+            continue
+        processed += 1
+
+    logging.info("Processed %s image(s), skipped %s image(s).", processed, skipped)
+
+
+def main() -> None:
+    args = parse_args()
+    input_dir = Path(args.input_dir)
+    output_dir = Path(args.output_dir)
+
+    if not input_dir.exists():
+        raise FileNotFoundError(f"Input directory not found: {input_dir}")
+
+    logging.basicConfig(level=getattr(logging, args.log_level))
+    output_dir.mkdir(parents=True, exist_ok=True)
+    process_directory(
+        input_dir,
+        output_dir,
+        threshold=args.threshold,
+        invert=args.invert,
+    )
+
+
+if __name__ == "__main__":
+    main()
